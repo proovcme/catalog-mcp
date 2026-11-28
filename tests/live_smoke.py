@@ -1,6 +1,7 @@
 """Exercise the published tools through a real MCP stdio session."""
 
 import asyncio
+import os
 import sys
 
 from mcp import ClientSession, StdioServerParameters
@@ -10,6 +11,7 @@ from mcp.client.stdio import stdio_client
 async def main():
     process = StdioServerParameters(
         command=sys.executable, args=["-m", "equipment_catalog_mcp.server"],
+        env={"EKF_ETIM_XML": path} if (path := os.environ.get("EKF_ETIM_XML")) else None,
     )
     async with stdio_client(process) as (reader, writer):
         async with ClientSession(reader, writer) as client:
