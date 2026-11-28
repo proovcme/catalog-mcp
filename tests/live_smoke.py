@@ -25,6 +25,8 @@ async def main():
 
             examples = {
                 "dkc": ("35026", "useful_section_mm2", 19600),
+                "iek": ("KA-VD14-1-016-C-030-A", "residual_current_ma", 30),
+                "ekf": ("rcbo6-1pn-6D-30-ac-av", "current_a", 6),
                 "eurolan": ("19C-U6-12WT-B305", "cable_diameter_mm", 6.3),
                 "systeme-electric": ("BA10-007B", "pole_configuration", "1P"),
             }
@@ -38,7 +40,8 @@ async def main():
                 assert card["sku"] == sku and card["attributes"][field] == value, card
                 assert card["source_url"].startswith("https://"), card
                 print(vendor, sku, card["attributes"][field], card["source_url"], "docs", len(card["documents"]))
-            assert any(d["kind"] == "datasheet" for d in outputs[1]["products"][0]["documents"])
+            eurolan_card = outputs[list(examples).index("eurolan")]["products"][0]
+            assert any(d["kind"] == "datasheet" for d in eurolan_card["documents"])
 
             async_results = await asyncio.gather(
                 call("search_products", {

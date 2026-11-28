@@ -8,6 +8,8 @@
 | --- | --- |
 | ДКС · `dkc` | [Публичный каталог](https://www.dkc.ru/ru/catalog/), серии кабеленесущих систем, альбомы проходок Vulcan |
 | Systeme Electric · `systeme-electric` | [Поиск и карточки производителя](https://systeme.ru/search/), [центр загрузок](https://systeme.ru/download) |
+| EKF · `ekf` | [Выгрузка ETIM и каталог](https://ekfgroup.com/ru/support/xml), поиск по выгрузке и открытие известных карточек по URL |
+| IEK · `iek` | [Публичный каталог](https://www.iek.ru/products/catalog/), поиск, карточки и документы |
 | Eurolan · `eurolan` | [Каталог СКС](https://eurolan.ru/products/89/), карточки, паспорта и [библиотека](https://eurolan.ru/library/) |
 
 ## Быстрый старт
@@ -27,6 +29,13 @@ codex mcp add equipment_catalog -- uv --directory "$PWD" run --locked equipment-
 ```
 
 Команда работает в PowerShell и Bash. В новом сеансе `list_vendors` покажет подключённые каталоги. Для других MCP-клиентов укажите `uv` как команду и передайте аргументы `--directory <путь-к-проекту> run --locked equipment-catalog-mcp`.
+
+Для EKF первая попытка поиска загружает официальную выгрузку ETIM (около 126 МБ). Сервер держит индекс в памяти и обновляет его при смене дня UTC. Если хост выгрузки недоступен MCP или канал ограничен, скачайте `products_etim.xml` по ссылке на официальной странице выгрузок и передайте абсолютный путь через переменную `EKF_ETIM_XML` в окружение процесса сервера. При замене файла индекс перечитается. В этом режиме проверяйте дату выгрузки перед выпуском спецификации.
+
+Примеры точного поиска:
+
+- IEK → `get_product(vendor="iek", sku="KA-VD14-1-016-C-030-A")`.
+- EKF → `get_product(vendor="ekf", sku="rcbo6-1pn-6D-30-ac-av")`.
 
 ## Пример подбора
 

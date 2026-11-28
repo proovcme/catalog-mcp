@@ -130,8 +130,8 @@ def normalized_attributes(specs: dict[str, str]) -> dict[str, Scalar]:
         "глубина": "depth_mm", "длина": "length_mm", "толщина материала": "thickness_mm",
         "внешний диаметр кабеля": "cable_diameter_mm", "внешний диаметр": "cable_diameter_mm",
         "полезное сечение": "useful_section_mm2", "номинальный ток": "current_a",
-        "номинальный ток [in]": "current_a", "[in] номинальный ток": "current_a", "число полюсов": "poles",
-        "количество полюсов": "poles", "описание полюсов": "poles",
+        "номин ток": "current_a", "номин. ток": "current_a", "номинальный ток [in]": "current_a", "[in] номинальный ток": "current_a", "число полюсов": "poles",
+        "количество полюсов": "poles", "общ. количество полюсов": "poles", "описание полюсов": "poles",
         "число пар": "pairs", "количество портов": "ports",
         "типоразмер по высоте": "rack_units",
     }
@@ -143,20 +143,40 @@ def normalized_attributes(specs: dict[str, str]) -> dict[str, Scalar]:
         "прокладка": "installation", "тип монтажа": "installation",
         "перфорация в основании для монтажа": "base_perforation",
         "марка": "marking", "характеристика срабатывания": "trip_curve",
+        "характеристика срабатывания (кривая тока)": "trip_curve",
+        "характеристика срабатывания - кривая тока": "trip_curve",
         "степень защиты ip": "ip_rating", "описание полюсов": "pole_configuration",
         "тип дифференциальной защиты": "rcd_type", "тип устройства дифференциальной защиты": "rcd_type",
+        "тип тока утечки": "rcd_type",
         "тип продукта": "product_type",
     }
     for label, raw_value in specs.items():
         key = normalize(label).split(",", 1)[0].rstrip(":")
         if key == "категория":
             fields.setdefault("category", re.sub(r"^(?:cat\.?|кат\.?)\s*", "", raw_value, flags=re.I))
+        elif key in {"номин ток утечки", "номин. ток утечки"}:
+            value = electrical_value(raw_value, "а")
+            if value is not None:
+                fields.setdefault("residual_current_ma", 1000 * value)
         elif key in {"номинальный дифференциальный ток", "чувствительность по току утечки",
                      "чувствительность защиты от тока утечки", "чувствительность защиты от замыкания на землю"}:
             value = electrical_value(raw_value, "ма")
             if value is not None:
                 fields.setdefault("residual_current_ma", value)
+        elif key == "количество полюсов" and re.fullmatch(r"\d+[pр]\+n", raw_value, re.I):
+            fields.setdefault("pole_configuration", raw_value.upper().replace("Р", "P"))
         elif "отключающая способность" in key or "коммутационная способность" in key:
+            if key == "отключающая способность по iec 60947-2":
+                value = electrical_value(raw_value, "ка")
+                if value is not None:
+                    fields.setdefault("breaking_capacity_iec60947_2_ka", value)
+                continue
+            # IEC 60898 defines Icn. Some ETIM labels pair it with the Icu term.
+            if re.search(r"(?:iec|мэк|en)\s*60898", key):
+                value = electrical_value(raw_value, "ка")
+                if value is not None:
+                    fields.setdefault("icn_ka", value)
+                continue
             for symbol in ("icn", "icu", "ics"):
                 if re.search(r"\b" + symbol + r"\b", key):
                     value = electrical_value(raw_value, "ка")
@@ -346,7 +366,7 @@ def document_kind(title: str, path: str) -> str:
         return "datasheet"
     if "чертеж" in label or path.lower().endswith((".dwg", ".dxf", ".rfa", ".rvt")):
         return "drawing"
-    if "инструкц" in label or "регламент" in label:
+    if "инструкц" in label or "регламент" in label or "руководство" in label:
         return "installation"
     if "каталог" in label or "альбом" in label:
         return "catalog"

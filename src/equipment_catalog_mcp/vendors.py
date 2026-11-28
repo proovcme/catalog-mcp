@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from functools import lru_cache
+from io import BytesIO
 import json
+import os
+from pathlib import Path
 import re
-from urllib.parse import quote
+from urllib.parse import quote, unquote
+from xml.etree import ElementTree
 
 from bs4 import BeautifulSoup
 
 from .catalog import (
-    Candidate, Document, ProductMissing, SourceError, Vendor, Web,
-    collect_specs, node_text, product_data, sku_key,
+    Candidate, Document, Product, ProductMissing, SourceError, Vendor, Web,
+    collect_specs, node_text, normalized_attributes, product_data, rank_candidate, sku_key,
 )
 
 
@@ -188,4 +194,166 @@ class Systeme(Vendor):
         return super().by_sku(web, sku)
 
 
-VENDORS = {vendor.id: vendor for vendor in (Dkc(), Systeme(), Eurolan())}
+
+class Iek(Vendor):
+    id = "iek"
+    name = "IEK"
+    aliases = ("иек",)
+    homepage = "https://www.iek.ru"
+    hosts = frozenset({"iek.ru", "www.iek.ru", "cdn-01.iek.ru"})
+    product_path = re.compile(r"/products/catalog/(?!search(?:/|$))(?:[a-z0-9_-]+/){2,}[a-z0-9_-]+/?", re.I)
+    search_scope = "Первая страница публичного каталога IEK. Характеристики и файлы — из карточки."
+    sources = (
+        source("IEK. Публичный каталог продукции", homepage + "/products/catalog/"),
+        source("IEK. Документация каталожного API", homepage + "/products/api/intro/", "api"),
+    )
+
+    def discover(self, web: Web, query: str) -> list[Candidate]:
+        soup, url = web.page(self.homepage + "/products/catalog/search", params={"q": query, "page": 1})
+        if not soup.select_one("h1[class*='SearchResult_'], [class*='SearchResult_title__'] h1"):
+            raise SourceError("Публичный поиск IEK вернул страницу с неожиданной разметкой.")
+        candidates = {}
+        for article in soup.select("[class*='ProductArticle_btn-text__']"):
+            card = article.find_parent("a", href=True)
+            if card and (link := self.product_url(url, card["href"])):
+                title = card.select_one("[class*='title__']")
+                sku = node_text(article)
+                name = node_text(title) or node_text(card).partition("Артикул")[0].strip()
+                candidates.setdefault(link, Candidate(link, name, sku))
+        return list(candidates.values())
+
+    def product(self, web: Web, url: str):
+        soup, final = web.page(url)
+        title = soup.select_one("h1[class*='ProductCard_productTitle__']")
+        if title is None:
+            raise ProductMissing("IEK не вернул карточку товара.")
+        sku = node_text(soup.select_one("[class*='ProductArticle_btn-text__']"))
+        specs = collect_specs(
+            soup.select("tr[class*='ProductCharacters_tr__']"), "td:first-child", "td:nth-child(2)"
+        )
+        # Document thumbnails and corporate footer links belong to other records.
+        docs = self.documents(soup, final, "a[href*='/media/original/']")
+        return self.make_product(sku, node_text(title), final, specs, docs)
+
+
+
+class Ekf(Vendor):
+    id = "ekf"
+    name = "EKF"
+    aliases = ("екф", "экф")
+    homepage = "https://ekfgroup.com"
+    hosts = frozenset({"ekfgroup.com", "www.ekfgroup.com", "api.ekfgroup.com",
+                       "cdn.ekfgroup.com", "storage.ekfgroup.com", "product-docs.ekfgroup.com"})
+    product_path = re.compile(r"(?:/ru)?/catalog/products/[a-z0-9_-]+/?", re.I)
+    export_url = "https://storage.ekfgroup.com/ekf-export/products_etim.xml"
+    search_scope = "Выгрузка ETIM производителя. Записи из XML содержат атрибуты и опубликованные файлы."
+    sources = (
+        source("EKF. Мастер-каталог", "https://api.ekfgroup.com/storage/mastercatalog.pdf"),
+        source("EKF. Официальные выгрузки XML/YML", homepage + "/ru/support/xml"),
+        source("EKF. Выгрузка продукции с классами ETIM", export_url),
+        source("EKF. Центр документации", homepage + "/ru/support/documentation"),
+        source("EKF. Обзор продукции, выпуск I / 2026",
+               "https://api.ekfgroup.com/storage/pos/katalog-assortiment-produkcii-i-2026-ekf.pdf"),
+    )
+    max_export_bytes = 170_000_000
+
+    @lru_cache(maxsize=2)
+    def load_export(self, path: str, revision: int) -> dict[str, Product]:
+        with Web(self.hosts) as web:
+            if path:
+                try:
+                    local = Path(path)
+                    if local.stat().st_size > self.max_export_bytes:
+                        raise SourceError("Локальная выгрузка EKF превышает 170 МБ.")
+                    with local.open("rb") as stream:
+                        return self.parse_export(stream)
+                except OSError as exc:
+                    raise SourceError("Не удалось прочитать файл из EKF_ETIM_XML.") from exc
+            try:
+                data, _, _ = web.read("GET", self.export_url, max_bytes=self.max_export_bytes, timeout=25.0)
+            except SourceError as exc:
+                raise SourceError(f"{exc} Доступна локальная официальная выгрузка через EKF_ETIM_XML.") from exc
+            return self.parse_export(BytesIO(data))
+
+    def records(self) -> dict[str, Product]:
+        path = os.environ.get("EKF_ETIM_XML", "").strip()
+        try:
+            timestamp = (Path(path).stat().st_mtime_ns if path
+                         else int(datetime.now(timezone.utc).timestamp()) // 86400)
+        except OSError as exc:
+            raise SourceError("Файл EKF_ETIM_XML недоступен.") from exc
+        return self.load_export(path, timestamp)
+
+    def parse_export(self, stream) -> dict[str, Product]:
+        records = {}
+        retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        try:
+            events = ElementTree.iterparse(stream, events=("start", "end"))
+            _, root = next(events)
+            if root.tag != "products":
+                raise SourceError("Ожидалась выгрузка EKF с корневым элементом products.")
+            for event, item in events:
+                if event != "end" or item.tag != "product":
+                    continue
+                sku = (item.findtext("article") or "").strip()
+                name = (item.findtext("title") or "").strip()
+                if sku and name:
+                    specs = {}
+                    etim = item.findtext("etim_class/title")
+                    if etim:
+                        specs["Тип продукта"] = etim
+                    for feature in item.findall("features/feature"):
+                        key = (feature.findtext("name") or "").strip()
+                        value = (feature.findtext("value") or "").strip()
+                        if key and value:
+                            unit = (feature.findtext("unit/descriptionRu") or "").strip()
+                            specs.setdefault(f"{key}, {unit}" if unit else key, value)
+                    links = BeautifulSoup("", "html.parser")
+                    for file in item.findall("files/file"):
+                        if href := file.findtext("path"):
+                            tag = links.new_tag("a", href=href)
+                            tag.string = file.findtext("name") or ""
+                            links.append(tag)
+                    records[sku_key(sku)] = Product(
+                        vendor=self.id, sku=sku, name=name, source_url=self.export_url,
+                        retrieved_at=retrieved_at, specs=specs, attributes=normalized_attributes(specs),
+                        documents=self.documents(links, self.export_url),
+                    )
+                root.remove(item)
+        except (ElementTree.ParseError, StopIteration) as exc:
+            raise SourceError("Выгрузка EKF повреждена или загружена не полностью.") from exc
+        if not records:
+            raise SourceError("Выгрузка EKF не содержит карточек с артикулами.")
+        return records
+
+    def discover(self, web: Web, query: str) -> list[Candidate]:
+        candidates = (
+            Candidate(self.export_url + "#article=" + quote(record.sku, safe=""), record.name, record.sku)
+            for record in self.records().values()
+        )
+        ranked = [(rank_candidate(query, candidate), candidate) for candidate in candidates]
+        ranked.sort(key=lambda pair: pair[0], reverse=True)
+        return [candidate for score, candidate in ranked[:50] if score > 0]
+
+    def by_sku(self, web: Web, sku: str) -> Product | None:
+        return self.records().get(sku_key(sku))
+
+    def product(self, web: Web, url: str) -> Product:
+        base, _, fragment = url.partition("#article=")
+        if base == self.export_url and fragment:
+            if record := self.by_sku(web, unquote(fragment)):
+                return record
+            raise ProductMissing("Артикул EKF отсутствует в выгрузке.")
+        soup, final = web.page(url, headers={"Accept-Encoding": "gzip"})
+        schema = product_data(soup)
+        if not schema.get("sku") or not schema.get("name"):
+            raise ProductMissing("EKF не вернул подтверждённую карточку товара.")
+        specs = collect_specs(soup.select("tr"), "td:first-child", "td:nth-child(2)")
+        result = self.make_product(str(schema["sku"]), str(schema["name"]), final, specs,
+                                   self.documents(soup, final, "a[download][href], .product-documents a[href]"))
+        if not result.documents:
+            result.documents = [self.sources[3]]
+        return result
+
+
+VENDORS = {vendor.id: vendor for vendor in (Dkc(), Systeme(), Eurolan(), Ekf(), Iek())}
