@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import re
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
@@ -33,7 +34,12 @@ class PdfSearchResponse(BaseModel):
 def search_pdf(vendor: Vendor, url: str, query: str, start: int, limit: int) -> PdfSearchResponse:
     if len(query) < 2:
         raise ValueError("Введите артикул или фразу для поиска.")
-    if not urlsplit(url).path.lower().endswith(".pdf"):
+    path = urlsplit(url).path.lower()
+    download = (
+        vendor.id == "rubezh" and re.fullmatch(r"/download/file/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/?", path)
+        or vendor.id == "bolid" and re.fullmatch(r"/files/[0-9]+/[0-9]+/h_[0-9a-f]{32}", path)
+    )
+    if not path.endswith(".pdf") and not download:
         return PdfSearchResponse(source_url=url, query=query, status="unsupported_source",
                                  note="Требуется прямая ссылка на PDF производителя.")
     try:

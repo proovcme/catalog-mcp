@@ -11,6 +11,8 @@
 | EKF · `ekf` | [Выгрузка ETIM и каталог](https://ekfgroup.com/ru/support/xml), поиск по выгрузке и открытие известных карточек по URL |
 | IEK · `iek` | [Публичный каталог](https://www.iek.ru/products/catalog/), поиск, карточки и документы |
 | Eurolan · `eurolan` | [Каталог СКС](https://eurolan.ru/products/89/), карточки, паспорта и [библиотека](https://eurolan.ru/library/) |
+| Болид · `bolid` | [Каталог](https://bolid.ru/production/), модели, характеристики, руководства и схемы подключений |
+| Рубеж · `rubezh` | [Каталог](https://products.rubezh.ru/products/), артикулы RBZ, характеристики и паспорта, включая PDF по идентификатору загрузки |
 
 ## Быстрый старт
 
