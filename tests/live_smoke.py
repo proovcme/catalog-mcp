@@ -31,6 +31,7 @@ async def main():
                 "ekf": ("rcbo6-1pn-6D-30-ac-av", "current_a", 6),
                 "eurolan": ("19C-U6-12WT-B305", "cable_diameter_mm", 6.3),
                 "systeme-electric": ("BA10-007B", "pole_configuration", "1P"),
+                "hyperline": ("UUTP4-C6-S23-IN-LSZH-WH-305", "cable_diameter_mm", 6.2),
             }
             outputs = await asyncio.gather(*[
                 call("get_product", {"vendor": vendor, "sku": data[0]})

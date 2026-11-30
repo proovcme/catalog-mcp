@@ -13,6 +13,16 @@
 | Eurolan · `eurolan` | [Каталог СКС](https://eurolan.ru/products/89/), карточки, паспорта и [библиотека](https://eurolan.ru/library/) |
 | Болид · `bolid` | [Каталог](https://bolid.ru/production/), модели, характеристики, руководства и схемы подключений |
 | Рубеж · `rubezh` | [Каталог](https://products.rubezh.ru/products/), артикулы RBZ, характеристики и паспорта, включая PDF по идентификатору загрузки |
+| Hyperline · `hyperline` | Точные артикулы и карточки из публичного API, поиск по индексу, [каталог](https://hyperline.ru/) |
+| ЦМО · `cmo` | Индекс проверяемых артикулов шкафов, [каталог](https://www.cmo.ru/catalog/cmo/) |
+| Sigur · `sigur` | Карточка MR100 v2 и руководства, [документация](https://sigur.com/docs/) |
+| Hikvision · `hikvision` | Паспорт DS-2CD2143G2-IU, руководство коммутаторов DS-3E |
+| ROXTON · `roxton` | Карточка PA-620T и [каталог громкоговорителей](https://roxton.pro/katalog/gromkogovoriteli/potolochnye) |
+| TRASSIR · `trassir` | Страницы VMS и [ПО](https://trassir.ru/support/soft/), поиск изделий пока отсутствует |
+| НПО Пульс, TYCO, VALTEC, Конкорд | Официальные каталоги и библиотечные страницы через `list_vendor_documents` |
+| Smartec · `smartec`, К-Инженеринг · `k-engineering` | Технические листы кнопок и устройств разблокировки, паспорт питания БИРП |
+
+Охват индексируемых вендоров указан в `list_vendors`. Сервер сверяет артикул с официальной страницей или паспортом при обращении. Если карточка подтверждается по PDF, параметры ищите в первичном документе через `search_vendor_pdf`.
 
 ## Быстрый старт
 
