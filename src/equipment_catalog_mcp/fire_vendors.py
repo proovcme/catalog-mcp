@@ -74,6 +74,9 @@ class Rubezh(Vendor):
                 documents[link.geturl()] = Document(title=title, url=link.geturl(), kind=document_kind(title, link.path))
         root = soup.select_one(".product-article-copy__value")
         section = root.find_parent("section")
+        lifecycle_statements = ()
         if section and "Снято с производства" in section.stripped_strings:
             specs["Статус выпуска"] = "Снято с производства"
-        return self.make_product(sku, node_text(soup.select_one("h1")), base, specs, list(documents.values()))
+            lifecycle_statements = ("Снято с производства",)
+        return self.make_product(sku, node_text(soup.select_one("h1")), base, specs, list(documents.values()),
+                                 lifecycle_statements=lifecycle_statements)
