@@ -32,6 +32,23 @@ class Requirement(BaseModel):
     value: Scalar
 
 
+class OfficialReplacement(BaseModel):
+    sku: str
+    source_url: str
+    evidence: str
+    product_url: str | None = None
+    quantity: str | None = None
+    old_quantity: str | None = None
+    effective_date: str | None = None
+
+
+class ProductLifecycle(BaseModel):
+    status: Literal["unknown", "active", "phasing_out", "withdrawn", "discontinued"] = "unknown"
+    source_url: str | None = None
+    evidence: str | None = None
+    replacements: list[OfficialReplacement] = Field(default_factory=list)
+
+
 class Product(BaseModel):
     vendor: str
     sku: str
@@ -41,6 +58,7 @@ class Product(BaseModel):
     specs: dict[str, str]
     attributes: dict[str, Scalar]
     documents: list[Document]
+    lifecycle: ProductLifecycle = Field(default_factory=ProductLifecycle)
 
 
 @dataclass(frozen=True)
@@ -74,6 +92,45 @@ def compact(text: str) -> str:
 
 def node_text(node: Tag | None) -> str:
     return compact(node.get_text(" ", strip=True)) if node else ""
+
+
+LIFECYCLE_PHRASES = (
+    ("discontinued", re.compile(r"(?<!не )\b(?:снят[аоы]? с производства|прекращен[оы]? производство)\b")),
+    ("withdrawn", re.compile(r"(?<!не )\b(?:снят[аоы]?|выведен[аоы]?) из ассортимента\b")),
+    ("phasing_out", re.compile(r"(?<!не )\b(?:снимается с производства|выводится из ассортимента|выводится из производства)\b")),
+    ("active", re.compile(r"^(?:в производстве|серийно выпускается|серийное производство|выпускается)$")),
+)
+REPLACEMENT_ARTICLE = re.compile(
+    r"\b(?:замена на (?:новый )?артикул|артикул замены|замен[её]н[ао]? на артикул)"
+    r"\s*[:№]?\s*([\w][\w./-]{1,79})", re.I
+)
+
+
+def parse_lifecycle(sku: str, url: str, *statements: str) -> ProductLifecycle:
+    lifecycle = ProductLifecycle()
+    statements = tuple(map(compact, statements))
+    for status, pattern in LIFECYCLE_PHRASES:
+        evidence = next((
+            s[max(0, match.start() - 65):match.end() + 125].strip()
+            for s in statements if (match := pattern.search(s.lower().replace("ё", "е")))
+        ), None)
+        if evidence:
+            lifecycle = ProductLifecycle(status=status, source_url=url, evidence=evidence)
+            break
+    replacements = {}
+    for statement in statements:
+        for match in REPLACEMENT_ARTICLE.finditer(statement):
+            replacement = match[1].rstrip(".")
+            key = sku_key(replacement)
+            identifiable = any(char.isdigit() for char in replacement) or (
+                replacement.isupper() and any(sep in replacement for sep in "-./_")
+            )
+            if key != sku_key(sku) and identifiable:
+                replacements.setdefault(key, OfficialReplacement(
+                    sku=replacement, source_url=url, evidence=match[0][:300],
+                ))
+    lifecycle.replacements = list(replacements.values())
+    return lifecycle
 
 
 def product_data(soup: BeautifulSoup) -> dict:
@@ -328,14 +385,32 @@ class Vendor(ABC):
             result.setdefault(url.geturl(), Document(title=title, url=url.geturl(), kind=kind))
         return sorted(result.values(), key=lambda d: d.kind == "catalog")[:24]
 
-    def make_product(self, sku: str, name: str, url: str, specs: dict[str, str], docs: list[Document]) -> Product:
+    def make_product(self, sku: str, name: str, url: str, specs: dict[str, str], docs: list[Document],
+                     *, lifecycle_statements: tuple[str, ...] = ()) -> Product:
         if not sku or not name or not self.product_url(url, url):
             raise ProductMissing("Карточку товара и артикул не удалось подтвердить.")
         return Product(
             vendor=self.id, sku=sku, name=name, source_url=url,
             retrieved_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             specs=specs, attributes=normalized_attributes(specs), documents=docs,
+            lifecycle=parse_lifecycle(sku, url, name, *lifecycle_statements),
         )
+
+    def enrich_lifecycle(self, web: Web, item: Product) -> Product:
+        for replacement in item.lifecycle.replacements[:5]:
+            if replacement.product_url:
+                continue
+            try:
+                target = self.by_sku(web, replacement.sku)
+            except SourceError:
+                continue  # The official statement is still evidence for the article.
+            if target and sku_key(target.sku) == sku_key(replacement.sku):
+                replacement.product_url = target.source_url
+        return item
+
+    def exact_lifecycle(self, web: Web, sku: str) -> ProductLifecycle | None:
+        """Read a separate manufacturer lifecycle register, where available."""
+        return None
 
     @abstractmethod
     def discover(self, web: Web, query: str) -> list[Candidate]:

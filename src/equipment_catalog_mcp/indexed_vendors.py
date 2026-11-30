@@ -99,7 +99,28 @@ class Hyperline(IndexedVendor):
         )
         self.hosts |= frozenset({"api.hyperline.ru"})
         self.product_path = re.compile(r"/product/[a-z0-9-]+/?")
-        self.search_scope = "Поиск по небольшому индексу. По прямой ссылке или точному артикулу читает публичный API Hyperline."
+        self.search_scope = "Поиск по публичному API Hyperline. Читаются первые три страницы выдачи по запросу."
+
+    def discover(self, web, query):
+        cards = {}
+        for page in range(1, 4):
+            raw, _ = web.request("GET", f"{self.api}/search",
+                                 params={"q": query, "page": page, "per_page": 30})
+            try:
+                payload = json.loads(raw)
+            except ValueError as exc:
+                raise SourceError("Поиск Hyperline вернул ответ в неожиданном формате.") from exc
+            if not isinstance(payload, dict) or not isinstance(payload.get("hits"), list):
+                raise SourceError("В выдаче Hyperline отсутствует список результатов.")
+            hits = payload["hits"]
+            for hit in hits:
+                href = hit.get("href") if isinstance(hit, dict) else None
+                url = self.product_url(self.homepage, href) if isinstance(href, str) else None
+                if url:
+                    cards[url] = Candidate(url, hit.get("title") or "")
+            if len(hits) < 30:
+                break
+        return list(cards.values())
 
     def by_sku(self, web, sku):
         if not re.fullmatch(r"[0-9a-z-]+", sku, re.I):
@@ -122,10 +143,13 @@ class Hyperline(IndexedVendor):
             for row in (section.get("rows") or [])
             if row.get("label") and isinstance(row.get("value"), (str, int, float))
         }
-        if item.get("discontinued"):
+        lifecycle_statements = ()
+        if item.get("discontinued") is True:
             specs["Статус выпуска"] = "Снято с производства"
+            lifecycle_statements = ("Снято с производства",)
         source_url = self.homepage + "/product/" + slug
-        return self.make_product(item["sku"], item.get("title", ""), source_url, specs, [])
+        return self.make_product(item["sku"], item.get("title", ""), source_url, specs, [],
+                                 lifecycle_statements=lifecycle_statements)
 
 
 INDEXED_VENDORS = (
@@ -139,14 +163,6 @@ INDEXED_VENDORS = (
         ("цмо", "компонент мастер"),
     ),
     IndexedVendor(
-        "sigur", "Sigur", "https://sigur.com",
-        (Card("MR100 v2", "Считыватель MR100 v2",
-              "https://sigur.com/products/readers/mr100_v2/",
-              (doc("Руководство MR100 v2", "https://sigur.com/doc/Sigur_MR100_v2.pdf", "manual"),)),),
-        (doc("Документация Sigur", "https://sigur.com/docs/"),
-         doc("Руководство E2", "https://sigur.com/doc/Sigur_E2.pdf", "manual")),
-    ),
-    IndexedVendor(
         "hikvision", "Hikvision", "https://www.hikvision.com",
         (Card("DS-2CD2143G2-IU", "IP-камера DS-2CD2143G2-IU",
               "https://assets.hikvision.com/prd/public/all/doc/sm000058856/DS-2CD2143G2-IU_Datasheet_20240724.pdf",
@@ -157,19 +173,6 @@ INDEXED_VENDORS = (
              "https://assets.hikvision.com/prd/public/all/doc/m000008110/"
              "UD11877B-B_0318-26P-EMB-100M-Long-Range-PoE-Switch_Quick-Start-Guide_V1.1_20190916.pdf",
              "manual"),),
-    ),
-    IndexedVendor(
-        "roxton", "ROXTON", "https://roxton.pro",
-        (Card("PA-620T", "Потолочный громкоговоритель ROXTON PA-620T",
-              "https://roxton.pro/katalog/gromkogovoriteli/potolochnye/pa-620t",
-              (doc("Инструкция PA-620T", "https://roxton.pro/media/catalog/item/1000/188/PA-620TRoxton.pdf",
-                   "manual"),)),),
-        (doc("Потолочные громкоговорители ROXTON", "https://roxton.pro/katalog/gromkogovoriteli/potolochnye"),),
-    ),
-    IndexedVendor(
-        "trassir", "TRASSIR", "https://trassir.ru", (),
-        (doc("Программное обеспечение TRASSIR", "https://trassir.ru/support/soft/"),
-         doc("TRASSIR VMS", "https://solutions.trassir.ru/vms-new")),
     ),
     IndexedVendor(
         "puls", "НПО Пульс", "https://www.npopuls.ru", (),
@@ -189,13 +192,6 @@ INDEXED_VENDORS = (
         "concord", "Конкорд", "https://concordcable.ru", (),
         (doc("Силовой кабель. Конкорд", "https://concordcable.ru/cable/silovoj-kabel/"),),
         ("конкорд",),
-    ),
-    IndexedVendor(
-        "smartec", "Smartec", "https://smartec-security.ru", (),
-        (doc("Технический лист ST-EX010", "https://smartec-security.ru/docs/catalog/st_rex_datasheet_2%289%29.pdf",
-             "datasheet"),
-         doc("Технический лист ST-ER115", "https://smartec-security.ru/docs/catalog/ST-ER115_datasheet.pdf",
-             "datasheet")),
     ),
     IndexedVendor(
         "k-engineering", "К-Инженеринг", "https://k-eng.ru", (),

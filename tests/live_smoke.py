@@ -18,6 +18,8 @@ async def main():
             await client.initialize()
             assert {tool.name for tool in (await client.list_tools()).tools} == {
                 "list_vendors", "get_product", "search_products", "list_vendor_documents", "search_vendor_pdf",
+                "watch_catalog", "list_catalog_watches", "check_catalog_updates", "list_catalog_changes",
+                "stop_catalog_watch",
             }
 
             async def call(name, args):

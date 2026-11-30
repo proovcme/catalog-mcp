@@ -16,9 +16,10 @@ from bs4 import BeautifulSoup
 
 from .fire_vendors import Bolid, Rubezh
 from .indexed_vendors import INDEXED_VENDORS
+from .web_catalogs import WEB_CATALOGS
 from .catalog import (
-    Candidate, Document, Product, ProductMissing, SourceError, Vendor, Web,
-    collect_specs, node_text, normalized_attributes, product_data, rank_candidate, sku_key,
+    Candidate, Document, OfficialReplacement, Product, ProductLifecycle, ProductMissing, SourceError, Vendor, Web,
+    collect_specs, node_text, normalized_attributes, parse_lifecycle, product_data, rank_candidate, sku_key,
 )
 
 
@@ -141,6 +142,8 @@ class Systeme(Vendor):
     name = "Systeme Electric"
     aliases = ("system electric", "systeme", "систем электрик", "системе электрик")
     homepage = "https://systeme.ru"
+    pcsp = "https://api.systeme.ru"
+    replacements_url = pcsp + "/replacement-references"
     hosts = frozenset({"systeme.ru", "www.systeme.ru", "apisite.systeme.ru", "api.systeme.ru", "static.systeme.ru"})
     product_path = re.compile(r"/product/[a-z0-9._~-]+/?", re.I)
     search_scope = "Первая страница публичного поиска systeme.ru. Для точного артикула доступна прямая карточка."
@@ -148,6 +151,7 @@ class Systeme(Vendor):
         source("Systeme Electric. Центр загрузок", homepage + "/download"),
         source("Systeme Electric. Официальная база PCSP", "https://api.systeme.ru/"),
         source("Systeme Electric. Документация PCSP API", "https://api.systeme.ru/documentation-api", "api"),
+        source("Systeme Electric. Официальная таблица замен PCSP", replacements_url),
     )
 
     def discover(self, web: Web, query: str) -> list[Candidate]:
@@ -194,6 +198,61 @@ class Systeme(Vendor):
             except ProductMissing:
                 pass
         return super().by_sku(web, sku)
+
+    def exact_lifecycle(self, web: Web, sku: str) -> ProductLifecycle | None:
+        if not re.fullmatch(r"[a-z0-9._~-]{2,80}", sku, re.I):
+            return None
+        reference = quote(sku.upper(), safe="-._~")
+        view_url = self.pcsp + "/catalog/view/" + reference
+        lifecycle = ProductLifecycle()
+        detail_error = None
+        try:
+            raw, _ = web.request("GET", self.pcsp + "/product/product/" + reference)
+            detail = response_json(raw)
+            if sku_key(str(detail.get("reference") or "")) == sku_key(sku):
+                statements = tuple(
+                    node_text(BeautifulSoup(value, "html.parser")) for key in
+                    ("productStatus", "description", "fullDescription")
+                    if isinstance(value := detail.get(key), str) and value.strip()
+                )
+                lifecycle = parse_lifecycle(sku, view_url, *statements)
+                if detail.get("isReplaced") is False:
+                    return lifecycle if lifecycle.status != "unknown" else None
+        except ProductMissing:
+            pass
+        except SourceError as exc:
+            detail_error = exc
+        soup, proof_url = web.page(
+            self.replacements_url, params={"ReplacementReferencesSearch[oldReference]": sku.upper()},
+        )
+        table = soup.select_one("#replacement_references_grid table")
+        if table is None:
+            raise SourceError("Официальная таблица замен PCSP недоступна.")
+        replacements = []
+        for row in table.select("tbody tr"):
+            cells = row.find_all("td", recursive=False)
+            if len(cells) != 7 or sku_key(node_text(cells[0])) != sku_key(sku):
+                continue
+            new_sku = node_text(cells[2])
+            if not re.fullmatch(r"[a-z0-9._~-]{2,80}", new_sku, re.I) or sku_key(new_sku) == sku_key(sku):
+                continue
+            replacements.append(OfficialReplacement(
+                sku=new_sku, source_url=proof_url,
+                product_url=self.pcsp + "/catalog/view/" + quote(new_sku, safe="-._~"),
+                evidence=f"{node_text(cells[0])} → {new_sku}, таблица замен PCSP",
+                old_quantity=node_text(cells[1]) or None, quantity=node_text(cells[3]) or None,
+                effective_date=node_text(cells[6]) or None,
+            ))
+        if replacements:
+            if lifecycle.status == "unknown":
+                lifecycle = ProductLifecycle(
+                    status="withdrawn", source_url=proof_url,
+                    evidence="Артикул указан в таблице замен продукции, выведенной из ассортимента.",
+                )
+            lifecycle.replacements = replacements
+        if lifecycle.status == "unknown" and detail_error:
+            raise detail_error
+        return lifecycle if lifecycle.status != "unknown" or lifecycle.replacements else None
 
 
 
@@ -320,6 +379,7 @@ class Ekf(Vendor):
                         vendor=self.id, sku=sku, name=name, source_url=self.export_url,
                         retrieved_at=retrieved_at, specs=specs, attributes=normalized_attributes(specs),
                         documents=self.documents(links, self.export_url),
+                        lifecycle=parse_lifecycle(sku, self.export_url, name, specs.get("Статус", "")),
                     )
                 root.remove(item)
         except (ElementTree.ParseError, StopIteration) as exc:
@@ -352,7 +412,8 @@ class Ekf(Vendor):
             raise ProductMissing("EKF не вернул подтверждённую карточку товара.")
         specs = collect_specs(soup.select("tr"), "td:first-child", "td:nth-child(2)")
         result = self.make_product(str(schema["sku"]), str(schema["name"]), final, specs,
-                                   self.documents(soup, final, "a[download][href], .product-documents a[href]"))
+                                   self.documents(soup, final, "a[download][href], .product-documents a[href]"),
+                                   lifecycle_statements=(specs.get("Статус", ""),))
         if not result.documents:
             result.documents = [self.sources[3]]
         return result
@@ -360,5 +421,5 @@ class Ekf(Vendor):
 
 VENDORS = {
     vendor.id: vendor
-    for vendor in (Dkc(), Systeme(), Eurolan(), Ekf(), Iek(), Bolid(), Rubezh(), *INDEXED_VENDORS)
+    for vendor in (Dkc(), Systeme(), Eurolan(), Ekf(), Iek(), Bolid(), Rubezh(), *INDEXED_VENDORS, *WEB_CATALOGS)
 }
