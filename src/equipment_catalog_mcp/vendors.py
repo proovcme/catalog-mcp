@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 from bs4 import BeautifulSoup
 
 from .fire_vendors import Bolid, Rubezh
+from .indexed_vendors import INDEXED_VENDORS
 from .catalog import (
     Candidate, Document, Product, ProductMissing, SourceError, Vendor, Web,
     collect_specs, node_text, normalized_attributes, product_data, rank_candidate, sku_key,
@@ -357,4 +358,7 @@ class Ekf(Vendor):
         return result
 
 
-VENDORS = {vendor.id: vendor for vendor in (Dkc(), Systeme(), Eurolan(), Ekf(), Iek(), Bolid(), Rubezh())}
+VENDORS = {
+    vendor.id: vendor
+    for vendor in (Dkc(), Systeme(), Eurolan(), Ekf(), Iek(), Bolid(), Rubezh(), *INDEXED_VENDORS)
+}
